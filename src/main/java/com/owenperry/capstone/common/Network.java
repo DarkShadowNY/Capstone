@@ -23,10 +23,12 @@ public class Network {
         kryo.register(ObjectCreation.class);
         kryo.register(ObjectDeletion.class);
         kryo.register(ObjectColorUpdate.class);
+        kryo.register(ObjectLabelUpdate.class);
         kryo.register(FullState.class);
         kryo.register(SessionList.class);
         kryo.register(SessionAction.class);
         kryo.register(SessionAction.ActionType.class);
+        kryo.register(BackupList.class);
     }
 
     // --- Packet Definitions ---
@@ -46,6 +48,7 @@ public class Network {
     public static class ObjectCreation {
         public String objectId;
         public String modelPath; // e.g., "Models/Teapot.obj" or a local path
+        public String label; // Friendly name
         public float x, y, z;
         public float rotX, rotY, rotZ, rotW;
         public float scale = 1.0f;
@@ -61,6 +64,11 @@ public class Network {
         public float r, g, b, a;
     }
 
+    public static class ObjectLabelUpdate {
+        public String objectId;
+        public String label;
+    }
+
     public static class FullState {
         public java.util.ArrayList<ObjectCreation> objects;
     }
@@ -70,9 +78,14 @@ public class Network {
     }
 
     public static class SessionAction {
-        public enum ActionType { CREATE, LOCK, DELETE, SHARE }
+        public enum ActionType { CREATE, LOCK, DELETE, SHARE, BACKUP, RESTORE }
         public ActionType type;
         public String sessionId;
         public String targetUser; // For SHARE action
+        public String backupId;   // For RESTORE action
+    }
+
+    public static class BackupList {
+        public java.util.ArrayList<String> backupNames;
     }
 }

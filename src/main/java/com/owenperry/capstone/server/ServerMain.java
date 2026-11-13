@@ -60,6 +60,8 @@ public class ServerMain {
                     handleObjectDeletion(connection, (Network.ObjectDeletion) object);
                 } else if (object instanceof Network.ObjectColorUpdate) {
                     handleObjectColorUpdate(connection, (Network.ObjectColorUpdate) object);
+                } else if (object instanceof Network.ObjectLabelUpdate) {
+                    handleObjectLabelUpdate(connection, (Network.ObjectLabelUpdate) object);
                 } else if (object instanceof Network.SessionAction) {
                     handleSessionAction(connection, (Network.SessionAction) object);
                 }
@@ -83,6 +85,8 @@ public class ServerMain {
         Session session = sessions.get(join.sessionId);
         if (session == null) {
             session = new Session(join.sessionId, join.userName);
+            // If it's a default user session, make sure it's not global "System" session
+            // and only visible to the creator by default.
             sessions.put(join.sessionId, session);
             saveSessions();
         }
@@ -105,6 +109,9 @@ public class ServerMain {
         Network.FullState state = new Network.FullState();
         state.objects = new ArrayList<>(session.objects.values());
         connection.sendTCP(state);
+        
+        // Send backup list
+        sendBackupList(connection, session);
         
         // Also send updated session list (might have been created)
         sendSessionList(connection, join.userName);
@@ -183,6 +190,22 @@ public class ServerMain {
         }
     }
 
+    private void handleObjectLabelUpdate(Connection connection, Network.ObjectLabelUpdate update) {
+        String sessionId = connectionSessionMap.get(connection.getID());
+        if (sessionId == null) return;
+
+        Session session = sessions.get(sessionId);
+        if (session != null && !session.isLocked) {
+            if (session.objects == null) session.objects = new HashMap<>();
+            Network.ObjectCreation obj = session.objects.get(update.objectId);
+            if (obj != null) {
+                obj.label = update.label;
+                broadcastToSession(connection, update, sessionId);
+                saveSessions();
+            }
+        }
+    }
+
     private void handleSessionAction(Connection connection, Network.SessionAction action) {
         String userName = connectionUserMap.get(connection.getID());
         if (userName == null) return;
@@ -206,6 +229,39 @@ public class ServerMain {
                     session.sharedWith.add(action.targetUser);
                     System.out.println("Session " + action.sessionId + " shared with " + action.targetUser);
                 }
+            } else if (action.type == Network.SessionAction.ActionType.BACKUP) {
+                String timestamp = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm").format(new Date());
+                String backupId = session.id + " - " + timestamp;
+                
+                // Deep copy objects
+                Map<String, Network.ObjectCreation> backupObjects = new HashMap<>();
+                for (Map.Entry<String, Network.ObjectCreation> entry : session.objects.entrySet()) {
+                    String json = gson.toJson(entry.getValue());
+                    backupObjects.put(entry.getKey(), gson.fromJson(json, Network.ObjectCreation.class));
+                }
+                
+                if (session.backups == null) session.backups = new HashMap<>();
+                session.backups.put(backupId, backupObjects);
+                System.out.println("Backup created for session " + session.id + ": " + backupId);
+                sendBackupList(null, session); // Broadcast to all in session
+            } else if (action.type == Network.SessionAction.ActionType.RESTORE) {
+                if (action.backupId != null && session.backups != null && session.backups.containsKey(action.backupId)) {
+                    Map<String, Network.ObjectCreation> backupObjects = session.backups.get(action.backupId);
+                    
+                    // Deep copy back to session
+                    session.objects.clear();
+                    for (Map.Entry<String, Network.ObjectCreation> entry : backupObjects.entrySet()) {
+                        String json = gson.toJson(entry.getValue());
+                        session.objects.put(entry.getKey(), gson.fromJson(json, Network.ObjectCreation.class));
+                    }
+                    
+                    System.out.println("Session " + session.id + " restored from backup: " + action.backupId);
+                    
+                    // Broadcast full state to all in session
+                    Network.FullState state = new Network.FullState();
+                    state.objects = new ArrayList<>(session.objects.values());
+                    broadcastToSession(null, state, session.id);
+                }
             }
             saveSessions();
             
@@ -224,6 +280,16 @@ public class ServerMain {
             }
         }
         connection.sendTCP(list);
+    }
+
+    private void sendBackupList(Connection connection, Session session) {
+        Network.BackupList list = new Network.BackupList();
+        list.backupNames = new ArrayList<>(session.backups.keySet());
+        if (connection != null) {
+            connection.sendTCP(list);
+        } else {
+            broadcastToSession(null, list, session.id);
+        }
     }
 
     private void broadcastSessionLists() {
@@ -268,6 +334,7 @@ public class ServerMain {
                 for (Session s : sessions.values()) {
                     if (s.sharedWith == null) s.sharedWith = new HashSet<>();
                     if (s.objects == null) s.objects = new HashMap<>();
+                    if (s.backups == null) s.backups = new HashMap<>();
                 }
             }
         } catch (IOException e) {
@@ -281,6 +348,7 @@ public class ServerMain {
         public boolean isLocked = false;
         public Set<String> sharedWith = new HashSet<>();
         public Map<String, Network.ObjectCreation> objects = new HashMap<>();
+        public Map<String, Map<String, Network.ObjectCreation>> backups = new HashMap<>();
 
         public Session(String id, String creator) {
             this.id = id;
