@@ -14,6 +14,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Scanner;
 
 /**
  * A simple Binary STL loader for jMonkeyEngine.
@@ -75,7 +76,7 @@ public class STLLoader implements AssetLoader {
 
     private Mesh loadASCII(InputStream is) throws IOException {
         List<Vector3f> vertices = new ArrayList<>();
-        java.util.Scanner sc = new java.util.Scanner(is);
+        Scanner sc = new Scanner(is);
         while (sc.hasNext()) {
             String token = sc.next();
             if (token.equalsIgnoreCase("vertex")) {

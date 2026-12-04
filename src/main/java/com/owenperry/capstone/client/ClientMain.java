@@ -35,7 +35,9 @@ import javax.swing.*;
 import java.awt.*;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -45,17 +47,17 @@ import java.util.Map;
 public class ClientMain extends SimpleApplication {
 
     private Client client;
-    private final String SERVER_IP = "localhost";
-    private final int TCP_PORT = 54555;
-    private final int UDP_PORT = 54777;
+    private static final String SERVER_IP = "localhost";
+    private static final int TCP_PORT = 54555;
+    private static final int UDP_PORT = 54777;
 
     private String userName;
-    private String currentSessionId = "DefaultSession";
+    private String currentSessionId;
     private Map<String, Spatial> sessionObjects = new HashMap<>();
-    private Spatial selectedObject;
+    private List<Spatial> selectedObjects = new ArrayList<>();
     private Node modelsNode;
-    private java.util.List<String> availableSessions = new java.util.ArrayList<>();
-    private java.util.List<String> availableBackups = new java.util.ArrayList<>();
+    private List<String> availableSessions = new ArrayList<>();
+    private List<String> availableBackups = new ArrayList<>();
     private BitmapText fpsText;
     private BitmapText hotkeyText;
     private BitmapText selectedObjectNameText;
@@ -126,7 +128,19 @@ public class ClientMain extends SimpleApplication {
             }
             currentSessionId = userName + "_Default";
             parent.dispose();
+            
+            // Join the default session now that username is set
+            sendInitialJoin();
         });
+    }
+
+    private void sendInitialJoin() {
+        if (client != null && client.isConnected()) {
+            Network.JoinSession join = new Network.JoinSession();
+            join.userName = userName;
+            join.sessionId = currentSessionId;
+            client.sendTCP(join);
+        }
     }
 
     private void initGui() {
@@ -169,6 +183,7 @@ public class ClientMain extends SimpleApplication {
 
     private void initInput() {
         inputManager.addMapping("Select", new MouseButtonTrigger(MouseInput.BUTTON_LEFT));
+        inputManager.addMapping("MultiSelect", new MouseButtonTrigger(MouseInput.BUTTON_MIDDLE));
         inputManager.addMapping("ContextMenu", new MouseButtonTrigger(MouseInput.BUTTON_RIGHT));
         inputManager.addMapping("MoveForward", new KeyTrigger(KeyInput.KEY_UP));
         inputManager.addMapping("MoveBackward", new KeyTrigger(KeyInput.KEY_DOWN));
@@ -181,7 +196,7 @@ public class ClientMain extends SimpleApplication {
         inputManager.addMapping("RotateLeft", new KeyTrigger(KeyInput.KEY_R));
         inputManager.addMapping("RotateRight", new KeyTrigger(KeyInput.KEY_T));
         inputManager.addMapping("TiltUp", new KeyTrigger(KeyInput.KEY_G));
-        inputManager.addMapping("TiltDown", new KeyTrigger(KeyInput.KEY_F));
+        inputManager.addMapping("TiltDown", new KeyTrigger(KeyInput.KEY_H));
         inputManager.addMapping("ScaleUp", new KeyTrigger(KeyInput.KEY_Y));
         inputManager.addMapping("ScaleDown", new KeyTrigger(KeyInput.KEY_U));
         inputManager.addMapping("SwivelLeft", new KeyTrigger(KeyInput.KEY_V));
@@ -190,7 +205,7 @@ public class ClientMain extends SimpleApplication {
         inputManager.addMapping("ToggleLock", new KeyTrigger(KeyInput.KEY_L));
         inputManager.addMapping("ShareSession", new KeyTrigger(KeyInput.KEY_K));
 
-        inputManager.addListener(actionListener, "Select", "ContextMenu", "MoveForward", "MoveBackward", "MoveLeft", "MoveRight", "MoveUp", "MoveDown",
+        inputManager.addListener(actionListener, "Select", "MultiSelect", "ContextMenu", "MoveForward", "MoveBackward", "MoveLeft", "MoveRight", "MoveUp", "MoveDown",
                 "ImportModel", "DeleteObject", "SwitchSession", "ToggleLock", "ShareSession", "RotateLeft", "RotateRight", "TiltUp", "TiltDown", "ScaleUp", "ScaleDown",
                 "SwivelLeft", "SwivelRight");
         
@@ -203,41 +218,48 @@ public class ClientMain extends SimpleApplication {
         public void onAction(String name, boolean keyPressed, float tpf) {
             System.out.println("[DEBUG_LOG] Action: " + name + " Pressed: " + keyPressed);
             if (name.equals("Select") && !keyPressed) {
-                pickObject();
+                pickObject(false);
+            } else if (name.equals("MultiSelect") && !keyPressed) {
+                pickObject(true);
             } else if (name.equals("ContextMenu") && !keyPressed) {
-                pickObject();
-                if (selectedObject != null) {
+                if (selectedObjects.isEmpty()) {
+                    pickObject(false);
+                }
+                if (!selectedObjects.isEmpty()) {
                     showContextMenu();
                 }
-            } else if (selectedObject != null && keyPressed) {
+            } else if (!selectedObjects.isEmpty() && keyPressed) {
                 float step = 0.5f;
                 float rotStep = 0.1f;
                 float scaleStep = 0.1f;
-                Vector3f pos = selectedObject.getLocalTranslation().clone();
-                
-                if (name.equals("MoveForward")) pos.z -= step;
-                if (name.equals("MoveBackward")) pos.z += step;
-                if (name.equals("MoveLeft")) pos.x -= step;
-                if (name.equals("MoveRight")) pos.x += step;
-                if (name.equals("MoveUp")) pos.y += step;
-                if (name.equals("MoveDown")) pos.y -= step;
-                
-                if (name.equals("RotateLeft")) selectedObject.rotate(0, rotStep, 0); // Yaw (side-to-side)
-                if (name.equals("RotateRight")) selectedObject.rotate(0, -rotStep, 0);
-                if (name.equals("TiltUp")) selectedObject.rotate(rotStep, 0, 0); // Pitch (tilt)
-                if (name.equals("TiltDown")) selectedObject.rotate(-rotStep, 0, 0);
-                if (name.equals("SwivelLeft")) selectedObject.rotate(0, 0, rotStep); // Roll (swivel)
-                if (name.equals("SwivelRight")) selectedObject.rotate(0, 0, -rotStep);
-                if (name.equals("ScaleUp")) selectedObject.scale(1.0f + scaleStep);
-                if (name.equals("ScaleDown")) selectedObject.scale(1.0f - scaleStep);
-                
-                selectedObject.setLocalTranslation(pos);
-                syncObjectTransform(selectedObject);
+
+                for (Spatial obj : selectedObjects) {
+                    Vector3f pos = obj.getLocalTranslation().clone();
+
+                    if (name.equals("MoveForward")) pos.z -= step;
+                    if (name.equals("MoveBackward")) pos.z += step;
+                    if (name.equals("MoveLeft")) pos.x -= step;
+                    if (name.equals("MoveRight")) pos.x += step;
+                    if (name.equals("MoveUp")) pos.y += step;
+                    if (name.equals("MoveDown")) pos.y -= step;
+
+                    if (name.equals("RotateLeft")) obj.rotate(0, rotStep, 0); // Yaw (side-to-side)
+                    if (name.equals("RotateRight")) obj.rotate(0, -rotStep, 0);
+                    if (name.equals("TiltUp")) obj.rotate(rotStep, 0, 0); // Pitch (tilt)
+                    if (name.equals("TiltDown")) obj.rotate(-rotStep, 0, 0);
+                    if (name.equals("SwivelLeft")) obj.rotate(0, 0, rotStep); // Roll (swivel)
+                    if (name.equals("SwivelRight")) obj.rotate(0, 0, -rotStep);
+                    if (name.equals("ScaleUp")) obj.scale(1.0f + scaleStep);
+                    if (name.equals("ScaleDown")) obj.scale(1.0f - scaleStep);
+
+                    obj.setLocalTranslation(pos);
+                    syncObjectTransform(obj);
+                }
                 updateOutlines();
             } else if (name.equals("ImportModel") && !keyPressed) {
                 showFilePicker();
-            } else if (name.equals("DeleteObject") && !keyPressed && selectedObject != null) {
-                deleteSelectedObject();
+            } else if (name.equals("DeleteObject") && !keyPressed && !selectedObjects.isEmpty()) {
+                deleteSelectedObjects();
             } else if (name.equals("SwitchSession") && !keyPressed) {
                 showSessionPicker();
             } else if (name.equals("ToggleLock") && !keyPressed) {
@@ -249,52 +271,56 @@ public class ClientMain extends SimpleApplication {
     };
 
     private void showContextMenu() {
-        final Spatial target = selectedObject;
+        if (selectedObjects.isEmpty()) return;
+        
+        final List<Spatial> targets = new ArrayList<>(selectedObjects);
+        Spatial first = targets.get(0);
+        
         SwingUtilities.invokeLater(() -> {
             JFrame parent = new JFrame();
             parent.setAlwaysOnTop(true);
             parent.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-            parent.setTitle("Object Menu: " + target.getName());
-            parent.setLayout(new java.awt.GridLayout(0, 2, 5, 5));
+            parent.setTitle("Multi-Object Menu (" + targets.size() + " items)");
+            parent.setLayout(new GridLayout(0, 2, 5, 5));
 
             JButton btnRotL = new JButton("Rotate Left (R)");
-            btnRotL.addActionListener(e -> enqueue(() -> { target.rotate(0, 0.1f, 0); syncObjectTransform(target); updateOutlines(); return null; }));
+            btnRotL.addActionListener(e -> enqueue(() -> { for (Spatial t : targets) { t.rotate(0, 0.1f, 0); syncObjectTransform(t); } updateOutlines(); return null; }));
             parent.add(btnRotL);
 
             JButton btnRotR = new JButton("Rotate Right (T)");
-            btnRotR.addActionListener(e -> enqueue(() -> { target.rotate(0, -0.1f, 0); syncObjectTransform(target); updateOutlines(); return null; }));
+            btnRotR.addActionListener(e -> enqueue(() -> { for (Spatial t : targets) { t.rotate(0, -0.1f, 0); syncObjectTransform(t); } updateOutlines(); return null; }));
             parent.add(btnRotR);
 
             JButton btnTiltU = new JButton("Tilt Up (G)");
-            btnTiltU.addActionListener(e -> enqueue(() -> { target.rotate(0.1f, 0, 0); syncObjectTransform(target); updateOutlines(); return null; }));
+            btnTiltU.addActionListener(e -> enqueue(() -> { for (Spatial t : targets) { t.rotate(0.1f, 0, 0); syncObjectTransform(t); } updateOutlines(); return null; }));
             parent.add(btnTiltU);
 
             JButton btnTiltD = new JButton("Tilt Down (H)");
-            btnTiltD.addActionListener(e -> enqueue(() -> { target.rotate(-0.1f, 0, 0); syncObjectTransform(target); updateOutlines(); return null; }));
+            btnTiltD.addActionListener(e -> enqueue(() -> { for (Spatial t : targets) { t.rotate(-0.1f, 0, 0); syncObjectTransform(t); } updateOutlines(); return null; }));
             parent.add(btnTiltD);
 
             JButton btnSwivL = new JButton("Swivel Left (V)");
-            btnSwivL.addActionListener(e -> enqueue(() -> { target.rotate(0, 0, 0.1f); syncObjectTransform(target); updateOutlines(); return null; }));
+            btnSwivL.addActionListener(e -> enqueue(() -> { for (Spatial t : targets) { t.rotate(0, 0, 0.1f); syncObjectTransform(t); } updateOutlines(); return null; }));
             parent.add(btnSwivL);
 
             JButton btnSwivR = new JButton("Swivel Right (B)");
-            btnSwivR.addActionListener(e -> enqueue(() -> { target.rotate(0, 0, -0.1f); syncObjectTransform(target); updateOutlines(); return null; }));
+            btnSwivR.addActionListener(e -> enqueue(() -> { for (Spatial t : targets) { t.rotate(0, 0, -0.1f); syncObjectTransform(t); } updateOutlines(); return null; }));
             parent.add(btnSwivR);
 
             JButton btnScaleU = new JButton("Scale Up (Y)");
-            btnScaleU.addActionListener(e -> enqueue(() -> { target.scale(1.1f); syncObjectTransform(target); updateOutlines(); return null; }));
+            btnScaleU.addActionListener(e -> enqueue(() -> { for (Spatial t : targets) { t.scale(1.1f); syncObjectTransform(t); } updateOutlines(); return null; }));
             parent.add(btnScaleU);
 
             JButton btnScaleD = new JButton("Scale Down (U)");
-            btnScaleD.addActionListener(e -> enqueue(() -> { target.scale(0.9f); syncObjectTransform(target); updateOutlines(); return null; }));
+            btnScaleD.addActionListener(e -> enqueue(() -> { for (Spatial t : targets) { t.scale(0.9f); syncObjectTransform(t); } updateOutlines(); return null; }));
             parent.add(btnScaleD);
 
             JButton btnMoveU = new JButton("Move Up (PGUP)");
-            btnMoveU.addActionListener(e -> enqueue(() -> { target.move(0, 0.5f, 0); syncObjectTransform(target); updateOutlines(); return null; }));
+            btnMoveU.addActionListener(e -> enqueue(() -> { for (Spatial t : targets) { t.move(0, 0.5f, 0); syncObjectTransform(t); } updateOutlines(); return null; }));
             parent.add(btnMoveU);
 
             JButton btnMoveD = new JButton("Move Down (PGDN)");
-            btnMoveD.addActionListener(e -> enqueue(() -> { target.move(0, -0.5f, 0); syncObjectTransform(target); updateOutlines(); return null; }));
+            btnMoveD.addActionListener(e -> enqueue(() -> { for (Spatial t : targets) { t.move(0, -0.5f, 0); syncObjectTransform(t); } updateOutlines(); return null; }));
             parent.add(btnMoveD);
 
             JButton btnColor = new JButton("Change Color");
@@ -302,15 +328,17 @@ public class ClientMain extends SimpleApplication {
                 JFrame colorFrame = new JFrame("Choose Color");
                 colorFrame.setAlwaysOnTop(true);
                 colorFrame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
-                JColorChooser colorChooser = new JColorChooser(java.awt.Color.GRAY);
+                JColorChooser colorChooser = new JColorChooser(Color.GRAY);
                 colorChooser.getSelectionModel().addChangeListener(ce -> {
-                    java.awt.Color color = colorChooser.getColor();
+                    Color color = colorChooser.getColor();
                     float r = color.getRed() / 255f;
                     float g = color.getGreen() / 255f;
                     float b = color.getBlue() / 255f;
                     enqueue(() -> {
-                        applyColor(target, r, g, b);
-                        syncObjectColor(target, r, g, b);
+                        for (Spatial t : targets) {
+                            applyColor(t, r, g, b);
+                            syncObjectColor(t, r, g, b);
+                        }
                         return null;
                     });
                 });
@@ -323,22 +351,24 @@ public class ClientMain extends SimpleApplication {
 
             JButton btnName = new JButton("Set Name");
             btnName.addActionListener(e -> {
-                String name = JOptionPane.showInputDialog(parent, "Enter object name:", target.getUserData("label") != null ? target.getUserData("label") : "");
+                String name = JOptionPane.showInputDialog(parent, "Enter object name (will apply to all selected):", "");
                 if (name != null) {
                     enqueue(() -> {
-                        target.setUserData("label", name);
+                        for (Spatial t : targets) {
+                            t.setUserData("label", name);
+                            syncObjectLabel(t, name);
+                        }
                         updateSelectedNameText();
-                        syncObjectLabel(target, name);
                         return null;
                     });
                 }
             });
             parent.add(btnName);
 
-            JButton btnDelete = new JButton("DELETE");
-            btnDelete.setForeground(java.awt.Color.RED);
+            JButton btnDelete = new JButton("DELETE ALL");
+            btnDelete.setForeground(Color.RED);
             btnDelete.addActionListener(e -> {
-                enqueue(() -> { deleteSelectedObject(); return null; });
+                enqueue(() -> { deleteSelectedObjects(); return null; });
                 parent.dispose();
             });
             parent.add(btnDelete);
@@ -377,9 +407,15 @@ public class ClientMain extends SimpleApplication {
 
     private void updateSelectedNameText() {
         if (selectedObjectNameText != null) {
-            if (selectedObject != null) {
-                String label = selectedObject.getUserData("label");
-                selectedObjectNameText.setText("Selected: " + (label != null ? label : selectedObject.getName()));
+            if (!selectedObjects.isEmpty()) {
+                StringBuilder sb = new StringBuilder("Selected: ");
+                for (int i = 0; i < selectedObjects.size(); i++) {
+                    Spatial s = selectedObjects.get(i);
+                    String label = s.getUserData("label");
+                    sb.append(label != null ? label : s.getName());
+                    if (i < selectedObjects.size() - 1) sb.append(", ");
+                }
+                selectedObjectNameText.setText(sb.toString());
             } else {
                 selectedObjectNameText.setText("");
             }
@@ -498,9 +534,6 @@ public class ClientMain extends SimpleApplication {
         });
     }
 
-    private void showBackupPicker(JFrame parent) {
-        // Redundant as integrated into showSessionPicker
-    }
 
     private void joinSession(String sessionId) {
         currentSessionId = sessionId;
@@ -514,11 +547,11 @@ public class ClientMain extends SimpleApplication {
         sessionObjects.clear();
         for (Spatial outline : outlines.values()) outline.removeFromParent();
         outlines.clear();
-        selectedObject = null;
+        selectedObjects.clear();
         updateSelectedNameText();
     }
 
-    private void pickObject() {
+    private void pickObject(boolean multi) {
         CollisionResults results = new CollisionResults();
         Vector2f mouseCoords = inputManager.getCursorPosition();
         Ray ray = new Ray(cam.getLocation(), cam.getWorldCoordinates(mouseCoords, 1f).subtractLocal(cam.getLocation()).normalizeLocal());
@@ -526,10 +559,21 @@ public class ClientMain extends SimpleApplication {
 
         if (results.size() > 0) {
             CollisionResult closest = results.getClosestCollision();
-            selectedObject = closest.getGeometry();
-            System.out.println("Selected: " + selectedObject.getName());
+            Spatial s = closest.getGeometry();
+            
+            if (multi) {
+                if (selectedObjects.contains(s)) {
+                    selectedObjects.remove(s);
+                } else {
+                    selectedObjects.add(s);
+                }
+            } else {
+                selectedObjects.clear();
+                selectedObjects.add(s);
+            }
+            System.out.println("Selected count: " + selectedObjects.size());
         } else {
-            selectedObject = null;
+            if (!multi) selectedObjects.clear();
         }
         updateSelectedNameText();
         updateOutlines();
@@ -542,11 +586,11 @@ public class ClientMain extends SimpleApplication {
         }
         outlines.clear();
 
-        if (selectedObject != null) {
+        for (Spatial selected : selectedObjects) {
             // Create a wireframe outline
             Spatial outline;
-            if (selectedObject instanceof Geometry) {
-                Geometry geom = (Geometry) selectedObject;
+            if (selected instanceof Geometry) {
+                Geometry geom = (Geometry) selected;
                 outline = new Geometry(geom.getName() + "_outline", geom.getMesh());
                 Material mat = new Material(assetManager, "Common/MatDefs/Misc/Unshaded.j3md");
                 mat.setColor("Color", new ColorRGBA(0, 0, 0, 0.3f)); // Translucent black
@@ -555,16 +599,16 @@ public class ClientMain extends SimpleApplication {
                 outline.setMaterial(mat);
                 outline.setQueueBucket(RenderQueue.Bucket.Transparent);
             } else {
-                outline = selectedObject.clone(false);
+                outline = selected.clone(false);
             }
             
             // Sync transform
-            outline.setLocalTranslation(selectedObject.getLocalTranslation());
-            outline.setLocalRotation(selectedObject.getLocalRotation());
-            outline.setLocalScale(selectedObject.getLocalScale().mult(1.005f)); // Very thin offset
+            outline.setLocalTranslation(selected.getLocalTranslation());
+            outline.setLocalRotation(selected.getLocalRotation());
+            outline.setLocalScale(selected.getLocalScale().mult(1.005f)); // Very thin offset
             
             rootNode.attachChild(outline);
-            outlines.put(selectedObject.getName(), outline);
+            outlines.put(selected.getName(), outline);
         }
     }
 
@@ -588,14 +632,17 @@ public class ClientMain extends SimpleApplication {
         client.sendTCP(update);
     }
 
-    private void deleteSelectedObject() {
-        Network.ObjectDeletion del = new Network.ObjectDeletion();
-        del.objectId = selectedObject.getName();
-        client.sendTCP(del);
-        selectedObject.removeFromParent();
-        sessionObjects.remove(del.objectId);
-        selectedObject = null;
+    private void deleteSelectedObjects() {
+        for (Spatial s : new ArrayList<>(selectedObjects)) {
+            Network.ObjectDeletion del = new Network.ObjectDeletion();
+            del.objectId = s.getName();
+            client.sendTCP(del);
+            s.removeFromParent();
+            sessionObjects.remove(del.objectId);
+        }
+        selectedObjects.clear();
         updateSelectedNameText();
+        updateOutlines();
     }
 
     private void showFilePicker() {
@@ -660,14 +707,9 @@ public class ClientMain extends SimpleApplication {
             @Override
             public void connected(Connection connection) {
                 System.out.println("Connected to server!");
-                // Handled after username is set in real app, but here we'll just wait or use default
-                new Thread(() -> {
-                    while (userName == null) { try { Thread.sleep(100); } catch (InterruptedException e) {} }
-                    Network.JoinSession join = new Network.JoinSession();
-                    join.userName = userName;
-                    join.sessionId = currentSessionId;
-                    client.sendTCP(join);
-                }).start();
+                if (userName != null) {
+                    sendInitialJoin();
+                }
             }
 
             @Override
@@ -736,8 +778,8 @@ public class ClientMain extends SimpleApplication {
             Spatial s = sessionObjects.remove(deletion.objectId);
             if (s != null) {
                 s.removeFromParent();
-                if (s == selectedObject) {
-                    selectedObject = null;
+                if (selectedObjects.contains(s)) {
+                    selectedObjects.remove(s);
                     updateSelectedNameText();
                 }
                 Spatial outline = outlines.remove(deletion.objectId);

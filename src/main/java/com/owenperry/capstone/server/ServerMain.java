@@ -17,8 +17,8 @@ import java.util.*;
 public class ServerMain {
 
     private Server server;
-    private final int TCP_PORT = 54555;
-    private final int UDP_PORT = 54777;
+    private static final int TCP_PORT = 54555;
+    private static final int UDP_PORT = 54777;
 
     private Map<String, Session> sessions = new HashMap<>();
     private Map<Integer, String> connectionSessionMap = new HashMap<>();
