@@ -1,12 +1,13 @@
 The required dependencies for launching Pantheon are:
 Java Development Kit (JDK) 17 or higher
 Maven
+
 To install and explore Pantheon:
-Clone the repository: git clone https://github.com/DarkShadowNY/Capstone
-Open the project in an IDE.
-Reload the Maven project to download dependencies.
-Run ServerMain.java to initialize Prometheus.
-Run ClientMain.java (once or more) to access Orion.
+1. Clone the repository: git clone https://github.com/DarkShadowNY/Capstone
+2. Open the project in an IDE.
+3. Reload the Maven project to download dependencies.
+4. Run ServerMain.java to initialize Prometheus.
+5. Run ClientMain.java (once or more) to access Orion.
 
 Functionality of the Pantheon client includes:
 
